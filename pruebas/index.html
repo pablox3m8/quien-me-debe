@@ -1,0 +1,145 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Pruebas · Quién me debe</title>
+<style>body{font:15px/1.4 system-ui;padding:16px}.ok{color:#1a7f37}.mal{color:#cf222e;font-weight:600}</style>
+<h1 id="resumen">Corriendo…</h1>
+<ol id="lista"></ol>
+<script type="module">
+import * as L from '../js/logica.js';
+import * as db from '../js/db.js';
+
+const pruebas = [];
+const prueba = (nombre, fn) => pruebas.push([nombre, fn]);
+const igual = (a, b, msg = '') => {
+  const [x, y] = [JSON.stringify(a), JSON.stringify(b)];
+  if (x !== y) throw new Error(`${msg} esperaba ${y}, obtuvo ${x}`);
+};
+const lanza = (fn, texto) => {
+  try { fn(); } catch (e) { if (!e.message.includes(texto)) throw new Error(`mensaje inesperado: ${e.message}`); return; }
+  throw new Error('no lanzó error');
+};
+
+// Datos de ejemplo: Ana debe una blusa (500, abonó 200) y unos aretes saldados; Beto no debe nada.
+const ejemplo = () => ({
+  personas: [{ id: 'ana', nombre: 'Ana', creado: 1 }, { id: 'beto', nombre: 'Beto', creado: 2 }],
+  productos: [
+    { id: 'blusa', personaId: 'ana', descripcion: 'Blusa', precio: 50000, fecha: '2026-11-20', creado: 3 },
+    { id: 'aretes', personaId: 'ana', descripcion: 'Aretes', precio: 15050, fecha: '2026-10-01', creado: 4 },
+    { id: 'gorra', personaId: 'ana', descripcion: 'Gorra', precio: 9999, fecha: '2026-11-25', creado: 5 },
+  ],
+  abonos: [
+    { id: 'a1', productoId: 'blusa', monto: 20000, fecha: '2026-11-22', creado: 6 },
+    { id: 'a2', productoId: 'aretes', monto: 15050, fecha: '2026-11-22', creado: 7 },
+  ],
+});
+
+prueba('leer montos', () => {
+  igual(L.leerMonto('150'), 15000);
+  igual(L.leerMonto('1,234.50'), 123450);
+  igual(L.leerMonto('$ 99.9'), 9990);
+  igual(L.leerMonto('12,5'), 1250);
+  igual(L.leerMonto('100.'), 10000);
+  igual(L.leerMonto('0.1') + L.leerMonto('0.2'), 30, 'sin errores de decimales');
+  for (const malo of ['', 'abc', '1.234', '-5', '1,23,4']) igual(L.leerMonto(malo), null, malo);
+});
+
+prueba('formato de dinero y texto de edición', () => {
+  igual(L.dinero(123450).replace(/\s/g, ''), '$1,234.50');
+  igual(L.montoATexto(123405), '1234.05');
+});
+
+prueba('fecha local de noche no pasa al día siguiente', () => {
+  igual(L.hoy(new Date(2026, 11, 3, 23, 45)), '2026-12-03');
+  igual(L.hoy(new Date(2026, 0, 1, 0, 5)), '2026-01-01');
+  igual(L.fechaCorta('2026-10-01', '2026-12-03'), '1 oct');
+  igual(L.fechaCorta('2025-03-09', '2026-12-03'), '9 mar 2025');
+});
+
+prueba('estado de cada producto', () => {
+  const d = ejemplo();
+  igual(L.estadoProducto(d, d.productos[0]), { abonado: 20000, resta: 30000, saldado: false });
+  igual(L.estadoProducto(d, d.productos[1]), { abonado: 15050, resta: 0, saldado: true });
+});
+
+prueba('totales por persona y general', () => {
+  const d = ejemplo();
+  const ana = L.resumenPersona(d, d.personas[0]);
+  igual(ana.total, 30000 + 9999);
+  igual(ana.pendientes.map((p) => p.id), ['blusa', 'gorra']);
+  igual(ana.saldados.map((p) => p.id), ['aretes']);
+  igual(ana.desde, '2026-11-20', 'desde = pendiente más viejo, ignorando saldados');
+  igual(L.resumenPersona(d, d.personas[1]), { persona: d.personas[1], pendientes: [], saldados: [], total: 0, desde: null });
+  igual(L.totalGeneral(d), 39999);
+});
+
+prueba('abonos: límites y saldar', () => {
+  igual(L.errorAbono(30000, 30000), null, 'igual a lo que resta está bien');
+  igual(L.errorAbono(30001, 30000) !== null, true, 'mayor a lo que resta');
+  igual(L.errorAbono(0, 30000) !== null, true, 'cero');
+  igual(L.errorAbono(null, 30000) !== null, true, 'vacío');
+  const d = ejemplo();
+  const { resta } = L.estadoProducto(d, d.productos[0]);
+  d.abonos.push({ id: 'a3', productoId: 'blusa', monto: resta, fecha: '2026-12-03' }); // "Saldar"
+  igual(L.estadoProducto(d, d.productos[0]).saldado, true);
+  igual(L.resumenPersona(d, d.personas[0]).saldados.length, 2);
+});
+
+prueba('edición: precio y abono', () => {
+  igual(L.errorPrecio(19999, 20000) !== null, true, 'precio menor a lo abonado');
+  igual(L.errorPrecio(20000, 20000), null);
+  igual(L.errorPrecio(0) !== null, true);
+  // Editar un abono de 200 en un producto al que le restan 300: el máximo es 500.
+  igual(L.errorAbono(50000, 30000 + 20000), null);
+  igual(L.errorAbono(50001, 30000 + 20000) !== null, true);
+});
+
+prueba('calendario', () => {
+  const d = ejemplo();
+  igual(L.marcasDelMes(d, 2026, 11), { 20: { fiado: true }, 22: { abono: true }, 25: { fiado: true } });
+  const dia = L.delDia(d, '2026-11-22');
+  igual(dia.fiados.length, 0);
+  igual(dia.abonos.map((a) => [a.persona, a.producto.descripcion, a.abono.monto, a.saldado]), [
+    ['Ana', 'Blusa', 20000, false], ['Ana', 'Aretes', 15050, true],
+  ]);
+});
+
+prueba('buscador ignora acentos y mayúsculas', () => {
+  igual(L.normalizar('  José Ángel ').includes(L.normalizar('jose ANG')), true);
+});
+
+prueba('respaldo: ida y vuelta, y archivos inválidos', () => {
+  const d = ejemplo();
+  const r = JSON.parse(JSON.stringify(L.crearRespaldo(d)));
+  igual(L.leerRespaldo(r), d);
+  lanza(() => L.leerRespaldo({ app: 'otra' }), 'no es un respaldo');
+  lanza(() => L.leerRespaldo({ ...r, version: 2 }), 'versión');
+  lanza(() => L.leerRespaldo({ ...r, abonos: [...r.abonos, { id: 'x', productoId: 'blusa', monto: 30001, fecha: '2026-12-01' }] }), 'mayores a su precio');
+  lanza(() => L.leerRespaldo({ ...r, productos: [...r.productos, { id: 'p', personaId: 'nadie', descripcion: 'X', precio: 1, fecha: '2026-12-01' }] }), 'producto');
+  lanza(() => L.leerRespaldo({ ...r, productos: [{ ...r.productos[0], precio: 10.5 }] }), 'producto');
+});
+
+prueba('IndexedDB: guardar, borrar y reemplazar', async () => {
+  await new Promise((ok) => { const r = indexedDB.deleteDatabase('qmd-pruebas'); r.onsuccess = r.onerror = r.onblocked = ok; });
+  await db.abrir('qmd-pruebas');
+  const d = ejemplo();
+  await db.reemplazar(d);
+  const leido = await db.leerTodo();
+  const orden = (x) => ({ personas: [...x.personas].sort((a, b) => a.id.localeCompare(b.id)), productos: [...x.productos].sort((a, b) => a.id.localeCompare(b.id)), abonos: [...x.abonos].sort((a, b) => a.id.localeCompare(b.id)) });
+  igual(orden(leido), orden(d));
+  await db.borrar({ productos: ['blusa'], abonos: ['a1'] });
+  igual((await db.leerTodo()).productos.length, 2);
+  await db.reemplazar({ personas: [], productos: [], abonos: [] });
+  igual(await db.leerTodo(), { personas: [], productos: [], abonos: [] });
+});
+
+let fallas = 0;
+for (const [nombre, fn] of pruebas) {
+  const li = document.createElement('li');
+  try { await fn(); li.className = 'ok'; li.textContent = `✓ ${nombre}`; }
+  catch (e) { fallas++; li.className = 'mal'; li.textContent = `✗ ${nombre}: ${e.message}`; }
+  lista.append(li);
+}
+resumen.textContent = fallas ? `${fallas} de ${pruebas.length} fallaron` : `${pruebas.length} de ${pruebas.length} pasaron`;
+resumen.className = fallas ? 'mal' : 'ok';
+</script>
