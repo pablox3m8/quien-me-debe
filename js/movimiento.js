@@ -2,6 +2,7 @@
 export const reducirMovimiento = matchMedia('(prefers-reduced-motion: reduce)');
 
 // Resorte con los dos parámetros de Apple: respuesta (s) y amortiguación (1 = sin rebote).
+// aplicar(x, v) recibe la posición y la velocidad (px/s) en cada cuadro.
 // Interrumpible: ir() cambia la meta y conserva la posición y velocidad actuales.
 export function resorte(aplicar, inicial = 0) {
   let x = inicial, v = 0, meta = inicial, raf = 0, prev = 0, k = 0, c = 0, fin;
@@ -17,7 +18,7 @@ export function resorte(aplicar, inicial = 0) {
       const f = fin; fin = undefined; f?.();
       return;
     }
-    aplicar(x);
+    aplicar(x, v);
     raf = requestAnimationFrame(paso);
   };
   return {

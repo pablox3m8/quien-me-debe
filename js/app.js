@@ -7,15 +7,43 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
 const ICONO = {
   chevron: '<svg class="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>',
-  check: '<svg class="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  mas: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   izq: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
   der: '<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>',
+  personas: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><path d="M16 6.5h5.5M16 10h5.5M18 13.5h3.5"/></svg>',
+  bolsa: '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>',
+  exportar: '<svg viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"/><path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12"/></svg>',
+  importar: '<svg viewBox="0 0 24 24"><path d="M12 3.5V15M7.5 10.5 12 15l4.5-4.5"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>',
+  datos: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/></svg>',
+  escudo: '<svg viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 3 7.7 7 9.5 4-1.8 7-5.2 7-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg>',
+};
+
+// Paleta de avatares: cada persona conserva su color (sale de su id, no del nombre).
+const PALETA = [
+  ['#ff7a7a', '#e5487a'], ['#7b7bf0', '#5b4cd6'], ['#34d399', '#0d9488'], ['#f59e0b', '#ea580c'],
+  ['#38bdf8', '#2563eb'], ['#c084fc', '#9333ea'], ['#f472b6', '#db2777'], ['#2dd4bf', '#0891b2'],
+];
+const colorDe = (id) => PALETA[[...id].reduce((s, c) => s + c.charCodeAt(0), 0) % PALETA.length];
+const degradado = ([a, b]) => `linear-gradient(135deg, ${a}, ${b})`;
+const avatar = (p) => {
+  const c = colorDe(p.id);
+  return `<span class="avatar" style="background:${degradado(c)};--sombra-avatar:${c[1]}">${esc(p.nombre.trim()[0]?.toUpperCase() ?? '?')}</span>`;
+};
+// "$1,234.50" -> "$1,234" grande y ".50" chico, como Apple Cash.
+const montoHTML = (c) => {
+  const t = L.dinero(c);
+  const i = t.lastIndexOf('.');
+  return `${t.slice(0, i)}<small>${t.slice(i)}</small>`;
 };
 
 let datos = { personas: [], productos: [], abonos: [] };
 let personaActual = null;
 let pestanaActual = 'deudas';
 let celebrar = null; // id del producto que acaba de quedar saldado
+let recien = null; // id de lo recién agregado, para que aparezca en su lugar
+let primeraVez = true;
+let ultimoTotal = null;
 const ahora = L.hoy();
 let mesVisto = { anio: +ahora.slice(0, 4), mes: +ahora.slice(5, 7) };
 let diaVisto = ahora;
@@ -31,44 +59,85 @@ function pintar() {
   pintarCalendario();
   pintarAjustes();
   for (const h of [...hojas]) h.pintar?.(); // copia: pintar puede cerrar una hoja
+  if (recien) {
+    const el = document.querySelector(`.tarjeta[data-id="${recien}"]`);
+    recien = null;
+    if (el && !reducirMovimiento.matches) {
+      el.animate({ transform: ['scale(0.92)', 'none'], opacity: [0, 1] }, { duration: 420, delay: 120, easing: EASE_OUT, fill: 'backwards' });
+    }
+  }
 }
 
-const grupo = (titulo, filas, clase = '') =>
-  filas.length ? `${titulo ? `<h3 class="grupo-titulo">${titulo}</h3>` : ''}<div class="grupo ${clase}">${filas.join('')}</div>` : '';
+const seccion = (titulo, items, clase = '') =>
+  items.length ? `<h3 class="seccion">${titulo}<small>${items.length}</small></h3><div class="lista ${clase}">${items.join('')}</div>` : '';
+
+const vacio = (icono, titulo, texto) =>
+  `<div class="vacio"><div class="vacio-icono">${icono}</div><strong>${titulo}</strong><span>${texto}</span></div>`;
 
 /* ───────── Deudas ───────── */
 
 function pintarDeudas() {
   const texto = $('#buscar').value;
   const q = L.normalizar(texto);
-  const res = datos.personas
-    .map((p) => L.resumenPersona(datos, p))
+  const todos = datos.personas.map((p) => L.resumenPersona(datos, p));
+  const res = todos
     .filter((r) => L.normalizar(r.persona.nombre).includes(q))
     .sort((a, b) => a.persona.nombre.localeCompare(b.persona.nombre, 'es'));
-  const conDeuda = res.filter((r) => r.total > 0);
-  const deudores = datos.personas.filter((p) => L.resumenPersona(datos, p).total > 0).length;
+  const deudores = todos.filter((r) => r.total > 0);
+  const total = L.totalGeneral(datos);
+  const masVieja = deudores.map((r) => r.desde).sort()[0];
 
   let html = '';
   if (!q && datos.personas.length) {
-    html += `<div class="resumen"><span>Te deben en total</span><strong>${L.dinero(L.totalGeneral(datos))}</strong>
-      <span>${deudores === 1 ? '1 persona' : `${deudores} personas`} con deuda</span></div>`;
+    html += `<div class="hero">
+      <span class="hero-etiqueta">Te deben en total</span>
+      <strong class="hero-monto">${montoHTML(total)}</strong>
+      <div class="hero-pie">
+        <span class="pastilla">${deudores.length === 1 ? '1 persona' : `${deudores.length} personas`}</span>
+        ${masVieja ? `<span class="pastilla">La más antigua: ${L.fechaCorta(masVieja)}</span>` : ''}
+      </div>
+    </div>`;
   }
-  if (!datos.personas.length) html += '<p class="vacio">Toca + para anotar a la primera persona que te debe.</p>';
+  if (!datos.personas.length) html += vacio(ICONO.personas, 'Nadie te debe… todavía', 'Toca + para anotar a la primera persona que se lleve algo fiado.');
   else if (!res.length) html += `<p class="vacio">No hay nadie que se llame “${esc(texto.trim())}”.</p>`;
-  html += grupo('Te deben', conDeuda.map(filaPersona), 'grupo-personas');
-  html += grupo('Sin deuda', res.filter((r) => r.total === 0).map(filaPersona), 'grupo-personas');
+  html += seccion('Te deben', res.filter((r) => r.total > 0).map(tarjetaPersona));
+  html += seccion('Al corriente', res.filter((r) => r.total === 0).map(tarjetaPersona), 'sin-deuda');
   $('#lista-deudas').innerHTML = html;
+
+  // El total cambia con un fundido difuminado: se lee como el mismo número transformándose.
+  const monto = $('#lista-deudas .hero-monto');
+  if (monto && ultimoTotal !== null && ultimoTotal !== total && !reducirMovimiento.matches) {
+    monto.animate({ transform: ['translateY(10px)', 'none'], opacity: [0, 1], filter: ['blur(6px)', 'blur(0)'] }, { duration: 380, easing: EASE_OUT });
+  }
+  if (!q) ultimoTotal = total;
+
+  if (primeraVez) {
+    primeraVez = false;
+    entradaEscalonada([$('#deudas .titulo-grande'), $('#deudas .buscador'), ...$('#lista-deudas').querySelectorAll('.hero, .vacio, .seccion, .tarjeta')]);
+  }
 }
 
-const filaPersona = (r) => `
-  <button class="fila" data-accion="abrirPersona" data-id="${r.persona.id}">
-    <span class="avatar">${esc(r.persona.nombre.trim()[0]?.toUpperCase() ?? '?')}</span>
-    <span class="fila-texto">
-      <span class="fila-titulo">${esc(r.persona.nombre)}</span>
-      <span class="fila-sub">${r.desde ? `Desde el ${L.fechaCorta(r.desde)}` : 'Al corriente'}</span>
+// Solo al abrir la app: los elementos entran en cascada. No bloquea: todo se puede tocar desde el inicio.
+function entradaEscalonada(els) {
+  if (reducirMovimiento.matches) return;
+  const retrasos = [0, 45, 85, 120, 150, 175, 195, 210];
+  els.slice(0, 8).forEach((el, i) =>
+    el.animate({ transform: ['translateY(16px)', 'none'], opacity: [0, 1] }, { duration: 480, delay: retrasos[i], easing: EASE_OUT, fill: 'backwards' }),
+  );
+}
+
+const tarjetaPersona = (r) => {
+  const n = r.pendientes.length;
+  return `
+  <button class="tarjeta" data-accion="abrirPersona" data-id="${r.persona.id}">
+    ${avatar(r.persona)}
+    <span class="t-texto">
+      <span class="t-titulo">${esc(r.persona.nombre)}</span>
+      <span class="t-sub">${r.desde ? `Desde el ${L.fechaCorta(r.desde)}${n > 1 ? ` · ${n} productos` : ''}` : 'Sin deudas'}</span>
     </span>
-    <span class="fila-monto">${r.total ? L.dinero(r.total) : ''}</span>${ICONO.chevron}
+    ${r.total ? `<span class="t-monto">${L.dinero(r.total)}</span>` : ''}${ICONO.chevron}
   </button>`;
+};
 
 /* ───────── Persona ───────── */
 
@@ -76,28 +145,29 @@ function pintarPersona() {
   const p = datos.personas.find((x) => x.id === personaActual);
   if (!p) return cerrarPersona();
   const r = L.resumenPersona(datos, p);
+  const c = colorDe(p.id);
   $('#persona .titulo-chico').textContent = p.nombre;
   $('#contenido-persona').innerHTML = `
-    <h1 class="titulo-grande">${esc(p.nombre)}</h1>
-    <div class="resumen">
-      <span>${r.total ? 'Te debe' : 'No te debe nada'}</span>
-      <strong>${L.dinero(r.total)}</strong>
-      ${r.desde ? `<span>Desde el ${L.fechaCorta(r.desde)}</span>` : ''}
+    <div class="perfil">${avatar(p)}<h1>${esc(p.nombre)}</h1></div>
+    <div class="hero persona-hero" style="background:${degradado(c)};box-shadow:0 22px 40px -18px ${c[1]}, inset 0 1px 0 rgba(255,255,255,.35)">
+      <span class="hero-etiqueta">${r.total ? 'Te debe' : 'No te debe nada'}</span>
+      <strong class="hero-monto">${montoHTML(r.total)}</strong>
+      ${r.desde ? `<div class="hero-pie"><span class="pastilla">Desde el ${L.fechaCorta(r.desde)}</span></div>` : ''}
     </div>
-    <button class="boton-grande" data-accion="nuevoProducto">Anotar producto</button>
-    ${r.pendientes.length + r.saldados.length ? '' : '<p class="vacio">Anota lo primero que se llevó fiado.</p>'}
-    ${grupo('Pendientes', r.pendientes.map(filaProducto))}
-    ${grupo('Saldados', r.saldados.map(filaProducto))}`;
+    <button class="boton-grande" data-accion="nuevoProducto">${ICONO.mas}Anotar producto</button>
+    ${r.pendientes.length + r.saldados.length ? '' : vacio(ICONO.bolsa, 'Sin productos', 'Anota lo primero que se llevó fiado.')}
+    ${seccion('Pendientes', r.pendientes.map(tarjetaProducto))}
+    ${seccion('Saldados', r.saldados.map(tarjetaProducto), 'sin-deuda')}`;
 }
 
-const filaProducto = (p) => `
-  <button class="fila" data-accion="abrirProducto" data-id="${p.id}">
-    <span class="fila-texto">
-      <span class="fila-titulo">${esc(p.descripcion)}</span>
-      <span class="fila-sub">${L.fechaCorta(p.fecha)} · ${p.saldado ? `Precio ${L.dinero(p.precio)}` : `${L.dinero(p.abonado)} de ${L.dinero(p.precio)}`}</span>
-      ${p.saldado ? '' : `<span class="progreso"><i style="transform:scaleX(${p.abonado / p.precio})"></i></span>`}
+const tarjetaProducto = (p) => `
+  <button class="tarjeta" data-accion="abrirProducto" data-id="${p.id}">
+    <span class="t-texto">
+      <span class="t-titulo">${esc(p.descripcion)}</span>
+      <span class="t-sub">${L.fechaCorta(p.fecha)} · ${p.saldado ? `Precio ${L.dinero(p.precio)}` : `${L.dinero(p.abonado)} de ${L.dinero(p.precio)}`}</span>
+      ${p.saldado ? '' : `<span class="barra-progreso"><i style="transform:scaleX(${p.abonado / p.precio})"></i></span>`}
     </span>
-    <span class="fila-monto columna">${p.saldado ? ICONO.check : `${L.dinero(p.resta)}<small>resta</small>`}</span>${ICONO.chevron}
+    ${p.saldado ? `<span class="insignia">${ICONO.check}</span>` : `<span class="t-monto">${L.dinero(p.resta)}<small>resta</small></span>`}
   </button>`;
 
 // Con "Reducir movimiento", salir con un fundido corto en vez de desaparecer de golpe.
@@ -107,11 +177,14 @@ const desvanecer = (els, listo) =>
 // Un lanzamiento de más de 0.11 px/ms basta para cerrar, aunque no haya llegado a la mitad.
 const LANZAMIENTO = 110; // px/s
 
+const escenario = $('#escenario');
+const telon = $('#telon');
 const pPersona = $('#persona');
 const pDeudas = $('#deudas');
+const ancho = () => escenario.clientWidth;
 const sPersona = resorte((x) => {
   pPersona.style.transform = `translateX(${x}px)`;
-  pDeudas.style.transform = x >= innerWidth ? '' : `translateX(${(x - innerWidth) * 0.3}px)`;
+  pDeudas.style.transform = x >= ancho() ? '' : `translateX(${(x - ancho()) * 0.3}px)`;
 }, innerWidth);
 
 function abrirPersona(id) {
@@ -129,9 +202,9 @@ function abrirPersona(id) {
 function cerrarPersona(velocidad = 0) {
   const listo = () => { pPersona.hidden = true; personaActual = null; };
   if (reducirMovimiento.matches) {
-    return desvanecer([pPersona], () => { listo(); pPersona.getAnimations().forEach((a) => a.cancel()); sPersona.fijar(innerWidth); });
+    return desvanecer([pPersona], () => { listo(); pPersona.getAnimations().forEach((a) => a.cancel()); sPersona.fijar(ancho()); });
   }
-  sPersona.ir(innerWidth, { respuesta: 0.3, velocidad, alTerminar: listo }); // salir más rápido que entrar
+  sPersona.ir(ancho(), { respuesta: 0.3, velocidad, alTerminar: listo }); // salir más rápido que entrar
 }
 
 // Deslizar desde el borde izquierdo para volver, como en iOS.
@@ -143,7 +216,7 @@ function cerrarPersona(velocidad = 0) {
     agarrar: () => (base = sPersona.detener()),
     mover: (d) => sPersona.fijar(Math.max(0, base + d)),
     soltar: (v) => {
-      if (v > LANZAMIENTO || sPersona.valor + proyectar(v) > innerWidth / 2) cerrarPersona(v);
+      if (v > LANZAMIENTO || sPersona.valor + proyectar(v) > ancho() / 2) cerrarPersona(v);
       else sPersona.ir(0, { velocidad: v, respuesta: 0.35 });
     },
   });
@@ -151,8 +224,12 @@ function cerrarPersona(velocidad = 0) {
 
 /* ───────── Pestañas ───────── */
 
+// El indicador es una gota de vidrio: se estira con la velocidad y recupera su forma al llegar.
 const indicador = $('.pestana-indicador');
-const sPestana = resorte((x) => (indicador.style.transform = `translateX(${x}px)`));
+const sPestana = resorte((x, v = 0) => {
+  const k = Math.min(Math.abs(v) / 2600, 0.22);
+  indicador.style.transform = `translateX(${x}px) scale(${1 + k}, ${1 - k * 0.45})`;
+});
 const botonPestana = (n) => $(`[data-pestana="${n}"]`);
 
 function irAPestana(nombre) {
@@ -163,11 +240,11 @@ function irAPestana(nombre) {
   pestanaActual = nombre;
   for (const n of ['deudas', 'calendario', 'ajustes']) {
     $(`#${n}`).hidden = n !== nombre;
-    botonPestana(n).toggleAttribute('aria-current', n === nombre);
     if (n === nombre) botonPestana(n).setAttribute('aria-current', 'page');
+    else botonPestana(n).removeAttribute('aria-current');
   }
   pPersona.hidden = nombre !== 'deudas' || !personaActual;
-  sPestana.ir(botonPestana(nombre).offsetLeft - 4, { respuesta: 0.3 });
+  sPestana.ir(botonPestana(nombre).offsetLeft - 5, { respuesta: 0.38, amortiguacion: 0.78 });
 }
 
 /* ───────── Calendario ───────── */
@@ -177,12 +254,13 @@ function pintarCalendario() {
   const marcas = L.marcasDelMes(datos, anio, mes);
   const vacios = new Date(anio, mes - 1, 1).getDay();
   const dias = new Date(anio, mes, 0).getDate();
+  const hoy = L.hoy();
   let celdas = '<span></span>'.repeat(vacios);
   for (let d = 1; d <= dias; d++) {
     const f = `${anio}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const m = marcas[d] || {};
     const etiqueta = [m.fiado && 'fiado', m.abono && 'abono'].filter(Boolean).join(' y ');
-    celdas += `<button class="dia${f === L.hoy() ? ' hoy' : ''}" data-accion="verDia" data-fecha="${f}" aria-pressed="${f === diaVisto}"
+    celdas += `<button class="dia${f === hoy ? ' hoy' : ''}" data-accion="verDia" data-fecha="${f}" aria-pressed="${f === diaVisto}"
       aria-label="${d}${etiqueta ? `, hubo ${etiqueta}` : ''}"><b>${d}</b>
       <span class="marcas">${m.fiado ? '<i class="m-fiado"></i>' : ''}${m.abono ? '<i class="m-abono"></i>' : ''}</span></button>`;
   }
@@ -191,17 +269,22 @@ function pintarCalendario() {
   const titulo = new Intl.DateTimeFormat('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(a, m - 1, d));
   const { fiados, abonos } = L.delDia(datos, diaVisto);
   const estado = (x) => `<span class="chip${x.saldado ? ' saldado' : ''}">${x.saldado ? 'Saldado' : 'Pendiente'}</span>`;
-  const filaDia = (x, monto) => `
-    <button class="fila" data-accion="abrirProducto" data-id="${x.producto.id}">
-      <span class="fila-texto"><span class="fila-titulo">${esc(x.persona)}</span><span class="fila-sub">${esc(x.producto.descripcion)}</span></span>
-      <span class="fila-monto columna">${monto}${estado(x)}</span>
+  const tarjetaDia = (x, monto) => {
+    const persona = datos.personas.find((p) => p.id === x.producto.personaId);
+    return `
+    <button class="tarjeta" data-accion="abrirProducto" data-id="${x.producto.id}">
+      ${persona ? avatar(persona) : ''}
+      <span class="t-texto"><span class="t-titulo">${esc(x.persona)}</span><span class="t-sub">${esc(x.producto.descripcion)}</span></span>
+      <span class="t-monto">${monto}<small>${estado(x)}</small></span>
     </button>`;
+  };
 
+  const nombreMes = L.MESES_LARGOS[mes - 1];
   $('#contenido-calendario').innerHTML = `
     <div class="mes">
       <div class="mes-cabecera">
         <button data-accion="cambiarMes" data-delta="-1" aria-label="Mes anterior">${ICONO.izq}</button>
-        <h3>${L.MESES_LARGOS[mes - 1][0].toUpperCase() + L.MESES_LARGOS[mes - 1].slice(1)} ${anio}</h3>
+        <h3>${nombreMes[0].toUpperCase() + nombreMes.slice(1)} ${anio}</h3>
         <button data-accion="cambiarMes" data-delta="1" aria-label="Mes siguiente">${ICONO.der}</button>
       </div>
       <div class="semana" aria-hidden="true"><span>D</span><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span></div>
@@ -210,8 +293,8 @@ function pintarCalendario() {
     </div>
     <h2 class="dia-titulo">${titulo}</h2>
     ${fiados.length + abonos.length ? '' : '<p class="vacio">No hubo movimientos este día.</p>'}
-    ${grupo('Se llevaron fiado', fiados.map((x) => filaDia(x, L.dinero(x.producto.precio))))}
-    ${grupo('Abonaron', abonos.map((x) => filaDia(x, L.dinero(x.abono.monto))))}`;
+    ${seccion('Se llevaron fiado', fiados.map((x) => tarjetaDia(x, L.dinero(x.producto.precio))))}
+    ${seccion('Abonaron', abonos.map((x) => tarjetaDia(x, `+${L.dinero(x.abono.monto)}`)))}`;
 }
 
 /* ───────── Ajustes ───────── */
@@ -219,16 +302,19 @@ function pintarCalendario() {
 let persistente = null;
 function pintarAjustes() {
   const n = (k, uno, varios) => `${datos[k].length} ${datos[k].length === 1 ? uno : varios}`;
+  const icono = (svg, fondo) => `<span class="ajuste-icono" style="background:${fondo}">${svg}</span>`;
   $('#contenido-ajustes').innerHTML = `
-    ${grupo('Respaldo', [
-      '<button class="fila azul" data-accion="exportar">Exportar respaldo</button>',
-      '<button class="fila azul" data-accion="importar">Importar respaldo</button>',
-    ])}
+    <h3 class="seccion">Respaldo</h3>
+    <div class="grupo">
+      <button class="ajuste" data-accion="exportar">${icono(ICONO.exportar, 'linear-gradient(135deg,#60a5fa,#2563eb)')}<span class="t-titulo">Exportar respaldo</span>${ICONO.chevron}</button>
+      <button class="ajuste" data-accion="importar">${icono(ICONO.importar, 'linear-gradient(135deg,#34d399,#0d9488)')}<span class="t-titulo">Importar respaldo</span>${ICONO.chevron}</button>
+    </div>
     <p class="nota">El respaldo es un archivo que puedes guardar en Archivos o iCloud Drive. Importar uno reemplaza todo lo que hay en la app.</p>
-    ${grupo('En este iPhone', [
-      `<div class="fila"><span class="fila-texto">Datos</span><span class="fila-sub">${n('personas', 'persona', 'personas')} · ${n('productos', 'producto', 'productos')} · ${n('abonos', 'abono', 'abonos')}</span></div>`,
-      `<div class="fila"><span class="fila-texto">Protegidos contra borrado</span><span class="fila-sub">${persistente === null ? '…' : persistente ? 'Sí' : 'No'}</span></div>`,
-    ])}
+    <h3 class="seccion">En este iPhone</h3>
+    <div class="grupo">
+      <div class="ajuste">${icono(ICONO.datos, 'linear-gradient(135deg,#c084fc,#7c3aed)')}<span class="t-titulo">Datos</span><span class="t-sub">${n('personas', 'persona', 'personas')} · ${n('productos', 'producto', 'productos')}</span></div>
+      <div class="ajuste">${icono(ICONO.escudo, 'linear-gradient(135deg,#fbbf24,#f97316)')}<span class="t-titulo">Protegidos contra borrado</span><span class="t-sub">${persistente === null ? '…' : persistente ? 'Sí' : 'No'}</span></div>
+    </div>
     <p class="nota">Tus datos se guardan solo en este teléfono, sin cuentas ni internet.${persistente === false ? ' Para que iOS no los borre, agrega la app a tu pantalla de inicio y haz respaldos de vez en cuando.' : ''}</p>`;
 }
 
@@ -246,10 +332,17 @@ function abrirHoja({ html, accion = false, alCerrar }) {
   el.innerHTML = html;
   $('#hojas').append(velo, el);
 
-  const alto = () => innerHeight - el.offsetTop;
+  // La primera hoja empuja la app hacia atrás, como una tarjeta (iOS).
+  const esBase = hojas.length === 0;
+  const alto = () => el.parentElement.clientHeight - el.offsetTop;
   const s = resorte((y) => {
     el.style.transform = `translateY(${y}px)`;
-    velo.style.opacity = Math.min(1, Math.max(0, 1 - y / alto()));
+    const p = Math.min(1, Math.max(0, 1 - y / alto()));
+    velo.style.opacity = p;
+    if (esBase) {
+      escenario.style.transform = p ? `translateY(${p * 10}px) scale(${1 - 0.07 * p})` : '';
+      telon.style.opacity = p ? 1 : 0;
+    }
   }, alto());
 
   const h = {
@@ -267,7 +360,7 @@ function abrirHoja({ html, accion = false, alCerrar }) {
       hojas.splice(hojas.indexOf(h), 1);
       document.activeElement?.blur();
       velo.style.pointerEvents = el.style.pointerEvents = 'none';
-      const quitar = () => { velo.remove(); el.remove(); };
+      const quitar = () => { velo.remove(); el.remove(); if (esBase) escenario.style.transform = telon.style.opacity = ''; };
       if (reducirMovimiento.matches) desvanecer([el, velo], quitar);
       else s.ir(alto(), { velocidad, respuesta: 0.3, alTerminar: quitar }); // salir más rápido que entrar
       alCerrar?.();
@@ -313,7 +406,7 @@ function confirmar({ titulo, mensaje, boton, peligro = true }) {
 }
 const avisar = (titulo, mensaje) => confirmar({ titulo, mensaje });
 
-// campos: [{ n, etiqueta, tipo: 'texto'|'dinero'|'fecha', valor, placeholder, validar }]
+// campos: [{ n, etiqueta, tipo: 'texto'|'dinero'|'fecha', valor, placeholder, validar, grande, nota, atajos }]
 function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar = false, guardar, borrar }) {
   const entrada = (c) => {
     const comun = `name="${c.n}" aria-label="${c.etiqueta}" placeholder="${esc(c.placeholder ?? '')}"`;
@@ -321,6 +414,9 @@ function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar 
     if (c.tipo === 'dinero') return `<input type="text" inputmode="decimal" enterkeyhint="done" ${comun} value="${c.valor}" autocomplete="off">`;
     return `<input type="text" autocapitalize="sentences" enterkeyhint="done" ${comun} value="${esc(c.valor)}" autocomplete="off">`;
   };
+  // Un monto "grande" va arriba y centrado, como en Apple Cash; los demás campos van en filas.
+  const grande = campos.find((c) => c.grande);
+  const filas = campos.filter((c) => !c.grande);
   const h = abrirHoja({
     html: `<form class="formulario" novalidate>
       <header class="hoja-cabecera">
@@ -329,10 +425,15 @@ function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar 
         <button type="submit" class="fuerte">${boton}</button>
       </header>
       <div class="hoja-cuerpo">
-        ${grupo('', campos.map((c) => `<label class="fila campo"><span>${c.etiqueta}</span>${entrada(c)}</label>`))}
+        ${grande ? `<div class="monto-grande">
+          <label><span>$</span>${entrada(grande)}</label>
+          ${grande.nota ? `<p>${grande.nota}</p>` : ''}
+          ${grande.atajos ? `<div class="atajos">${grande.atajos.map((a) => `<button type="button" data-atajo="${a.valor}">${a.texto}</button>`).join('')}</div>` : ''}
+        </div>` : ''}
+        <div class="campos">${filas.map((c) => `<label class="campo"><span>${c.etiqueta}</span>${entrada(c)}</label>`).join('')}</div>
         <p class="error" role="alert"></p>
         ${nota ? `<p class="nota">${nota}</p>` : ''}
-        ${borrar ? `<div class="grupo" style="margin-top:28px"><button type="button" class="fila rojo" data-borrar>${borrar.texto}</button></div>` : ''}
+        ${borrar ? `<button type="button" class="borrar" data-borrar>${borrar.texto}</button>` : ''}
       </div>
     </form>`,
   });
@@ -354,6 +455,14 @@ function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar 
   form.addEventListener('input', (e) => revisar(e.target.value !== ''));
   revisar(false);
 
+  for (const b of h.el.querySelectorAll('[data-atajo]')) {
+    b.onclick = () => {
+      const input = form.elements[grande.n];
+      input.value = b.dataset.atajo;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+  }
+
   let enviando = false;
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -369,21 +478,25 @@ function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar 
   });
   if (borrar) $('[data-borrar]', h.el).onclick = async () => { if (await borrar.hacer()) h.cerrar(); };
   // Enfocar en el mismo toque para que iOS abra el teclado de inmediato.
-  if (enfocar) form.elements[campos[0].n].focus({ preventScroll: true });
+  if (enfocar) form.elements[(grande ?? campos[0]).n].focus({ preventScroll: true });
   return h;
 }
 
+const RADIO = 84;
+const VUELTA = 2 * Math.PI * RADIO;
+
 function hojaProducto(id) {
   const h = abrirHoja({ html: '' });
+  let progresoAnterior = 0;
   h.pintar = () => {
     const p = datos.productos.find((x) => x.id === id);
     if (!p) return h.cerrar();
     const e = L.estadoProducto(datos, p);
     const persona = datos.personas.find((x) => x.id === p.personaId);
+    const progreso = e.abonado / p.precio;
     const abonos = L.abonosDe(datos, id).map((a) => `
-      <button class="fila" data-accion="editarAbono" data-id="${a.id}">
-        <span class="fila-texto"><span class="fila-titulo">${L.dinero(a.monto)}</span></span>
-        <span class="fila-sub">${L.fechaCorta(a.fecha)}</span>${ICONO.chevron}
+      <button class="abono" data-accion="editarAbono" data-id="${a.id}">
+        <i></i><strong>+${L.dinero(a.monto)}</strong><span>${L.fechaCorta(a.fecha)}</span>${ICONO.chevron}
       </button>`);
     h.actualizar(`
       <header class="hoja-cabecera">
@@ -392,40 +505,85 @@ function hojaProducto(id) {
         <button type="button" class="fuerte" data-cerrar>Listo</button>
       </header>
       <div class="hoja-cuerpo">
-        <h2 class="detalle-titulo">${esc(p.descripcion)}</h2>
-        <p class="detalle-sub">${esc(persona?.nombre ?? '')} · ${L.fechaCorta(p.fecha)}</p>
-        <div class="grupo cifras">
-          <div><span>Precio</span><strong>${L.dinero(p.precio)}</strong></div>
-          <div><span>Abonado</span><strong>${L.dinero(e.abonado)}</strong></div>
-          <div class="${e.saldado ? '' : 'resta'}"><span>Resta</span><strong>${L.dinero(e.resta)}</strong></div>
+        <div class="detalle">
+          <h2>${esc(p.descripcion)}</h2>
+          <p>${esc(persona?.nombre ?? '')} · ${L.fechaCorta(p.fecha)}</p>
+          <div class="anillo">
+            <svg viewBox="0 0 196 196" aria-hidden="true">
+              <defs><linearGradient id="degradado-exito" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#0ea5a4"/></linearGradient></defs>
+              <circle class="pista" cx="98" cy="98" r="${RADIO}"/>
+              <circle class="arco" cx="98" cy="98" r="${RADIO}" stroke-dasharray="${VUELTA}" stroke-dashoffset="${VUELTA * (1 - progreso)}"/>
+            </svg>
+            <div class="anillo-centro">${e.saldado
+              ? `<svg class="check-grande" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`
+              : `<span>Resta</span><strong>${L.dinero(e.resta)}</strong>`}
+            </div>
+            <div class="confeti"></div>
+          </div>
+          ${e.saldado ? '<p class="saldado-texto">¡Saldado!</p>' : ''}
+          <div class="cifras">
+            <div><span>Precio</span><strong>${L.dinero(p.precio)}</strong></div>
+            <div><span>Abonado</span><strong>${L.dinero(e.abonado)}</strong></div>
+          </div>
         </div>
-        ${e.saldado
-          ? `<div class="saldado-sello"><div class="sello"><span class="onda"></span><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div><p class="sello-texto">Saldado</p></div>`
-          : `<div class="botones">
-              <button class="boton-grande" data-accion="nuevoAbono" data-id="${id}">Abonar</button>
-              <button class="boton-grande tenue" data-accion="saldar" data-id="${id}">Saldar ${L.dinero(e.resta)}</button>
-            </div>`}
-        ${abonos.length ? grupo('Abonos', abonos) : '<p class="nota" style="margin-top:20px">Todavía no hay abonos.</p>'}
+        ${e.saldado ? '' : `<div class="botones">
+          <button class="boton-grande" data-accion="nuevoAbono" data-id="${id}">${ICONO.mas}Abonar</button>
+          <button class="boton-grande tenue" data-accion="saldar" data-id="${id}">Saldar</button>
+        </div>`}
+        ${abonos.length ? seccion('Abonos', abonos, 'linea-tiempo') : '<p class="nota" style="text-align:center;margin-top:22px">Todavía no hay abonos.</p>'}
       </div>`);
+
+    // El anillo se llena desde donde estaba: al abrir desde 0, después de un abono desde el valor anterior.
+    if (progreso !== progresoAnterior && !reducirMovimiento.matches) {
+      $('.arco', h.el).animate(
+        { strokeDashoffset: [VUELTA * (1 - progresoAnterior), VUELTA * (1 - progreso)] },
+        { duration: 700, easing: EASE_OUT },
+      );
+    }
+    progresoAnterior = progreso;
     if (celebrar === id && e.saldado) {
       celebrar = null;
-      animarSaldado($('.saldado-sello', h.el));
+      animarSaldado(h.el);
     }
   };
   h.pintar();
 }
 
-// Momento corto al saldar (~600 ms). No bloquea nada: todo sigue tocable.
+// Momento corto al saldar (~900 ms). No bloquea nada: todo sigue tocable.
 function animarSaldado(el) {
-  if (reducirMovimiento.matches) return el.animate({ opacity: [0, 1] }, { duration: 200, easing: 'ease' });
+  const check = $('.check-grande', el);
+  const texto = $('.saldado-texto', el);
+  if (reducirMovimiento.matches) {
+    for (const x of [check, texto]) x.animate({ opacity: [0, 1] }, { duration: 200, easing: 'ease' });
+    return;
+  }
   const op = { easing: EASE_OUT, fill: 'backwards' };
-  $('.sello', el).animate(
-    [{ transform: 'scale(0.6)', opacity: 0 }, { transform: 'scale(1.08)', opacity: 1, offset: 0.55 }, { transform: 'scale(1)', opacity: 1 }],
-    { ...op, duration: 500 },
+  check.animate(
+    [{ transform: 'scale(0.6)', opacity: 0 }, { transform: 'scale(1.1)', opacity: 1, offset: 0.55 }, { transform: 'scale(1)', opacity: 1 }],
+    { ...op, duration: 520, delay: 380 },
   );
-  $('.sello svg', el).animate({ clipPath: ['inset(0 100% 0 0)', 'inset(0 0 0 0)'] }, { ...op, duration: 260, delay: 160 });
-  $('.onda', el).animate({ transform: ['scale(1)', 'scale(1.9)'], opacity: [0.6, 0] }, { ...op, duration: 600, delay: 120 });
-  $('.sello-texto', el).animate({ transform: ['translateY(6px)', 'none'], opacity: [0, 1] }, { ...op, duration: 300, delay: 200 });
+  check.animate({ clipPath: ['inset(0 100% 0 0)', 'inset(0 0 0 0)'] }, { ...op, duration: 280, delay: 480 });
+  texto.animate({ transform: ['translateY(8px)', 'none'], opacity: [0, 1] }, { ...op, duration: 360, delay: 520 });
+
+  const colores = ['#34d399', '#7c3aed', '#f472b6', '#fbbf24', '#38bdf8', '#fb7185'];
+  const confeti = $('.confeti', el);
+  for (let i = 0; i < 18; i++) {
+    const pieza = document.createElement('i');
+    pieza.style.background = colores[i % colores.length];
+    confeti.append(pieza);
+    const ang = (i / 18) * Math.PI * 2 + Math.random() * 0.4;
+    const dist = 100 + Math.random() * 60;
+    const [x, y] = [Math.cos(ang) * dist, Math.sin(ang) * dist];
+    const giro = (Math.random() - 0.5) * 540;
+    pieza.animate(
+      [
+        { transform: 'translate(0,0) rotate(0) scale(0.6)', opacity: 1 },
+        { transform: `translate(${x}px,${y}px) rotate(${giro}deg) scale(1)`, opacity: 1, offset: 0.7 },
+        { transform: `translate(${x * 1.08}px,${y * 1.08 + 24}px) rotate(${giro * 1.2}deg) scale(0.9)`, opacity: 0 },
+      ],
+      { duration: 900, delay: 420, easing: EASE_OUT, fill: 'backwards' },
+    ).finished.then(() => pieza.remove(), () => {});
+  }
 }
 
 /* ───────── Acciones ───────── */
@@ -487,7 +645,8 @@ const acciones = {
         { n: 'fecha', etiqueta: 'Fecha', tipo: 'fecha', valor: L.hoy(), validar: (v) => (v ? null : 'Elige una fecha.') },
       ],
       guardar: async ({ descripcion, precio, fecha }) => {
-        await db.guardar('productos', { id: nuevoId(), personaId: personaActual, descripcion, precio, fecha, creado: Date.now() });
+        recien = nuevoId();
+        await db.guardar('productos', { id: recien, personaId: personaActual, descripcion, precio, fecha, creado: Date.now() });
         await recargar();
       },
     }),
@@ -524,13 +683,13 @@ const acciones = {
 
   nuevoAbono: ({ id }) => {
     const { resta } = L.estadoProducto(datos, productoDe(id));
+    const atajos = [{ texto: 'La mitad', valor: L.montoATexto(Math.floor(resta / 2)) }, { texto: 'Todo', valor: L.montoATexto(resta) }];
     hojaFormulario({
       titulo: 'Abono', boton: 'Anotar', enfocar: true,
       campos: [
-        { n: 'monto', etiqueta: 'Monto', tipo: 'dinero', valor: '', placeholder: '$0.00', validar: (v) => L.errorAbono(v, resta) },
+        { n: 'monto', etiqueta: 'Monto', tipo: 'dinero', grande: true, valor: '', placeholder: '0', nota: `Resta ${L.dinero(resta)}`, atajos: resta > 1 ? atajos : atajos.slice(1), validar: (v) => L.errorAbono(v, resta) },
         { n: 'fecha', etiqueta: 'Fecha', tipo: 'fecha', valor: L.hoy(), validar: (v) => (v ? null : 'Elige una fecha.') },
       ],
-      nota: `Resta ${L.dinero(resta)}.`,
       guardar: async ({ monto, fecha }) => {
         if (monto === resta) celebrar = id;
         await db.guardar('abonos', { id: nuevoId(), productoId: id, monto, fecha, creado: Date.now() });
@@ -554,10 +713,9 @@ const acciones = {
     hojaFormulario({
       titulo: 'Editar abono',
       campos: [
-        { n: 'monto', etiqueta: 'Monto', tipo: 'dinero', valor: L.montoATexto(a.monto), validar: (v) => L.errorAbono(v, maximo) },
+        { n: 'monto', etiqueta: 'Monto', tipo: 'dinero', grande: true, valor: L.montoATexto(a.monto), nota: `Máximo ${L.dinero(maximo)}`, validar: (v) => L.errorAbono(v, maximo) },
         { n: 'fecha', etiqueta: 'Fecha', tipo: 'fecha', valor: a.fecha, validar: (v) => (v ? null : 'Elige una fecha.') },
       ],
-      nota: `Máximo ${L.dinero(maximo)}.`,
       guardar: async (v) => {
         if (v.monto === maximo && resta > 0) celebrar = a.productoId;
         await db.guardar('abonos', { ...a, ...v });
@@ -581,7 +739,13 @@ const acciones = {
     mesVisto = { anio: d.getFullYear(), mes: d.getMonth() + 1 };
     pintarCalendario();
   },
-  verDia: ({ fecha }) => { diaVisto = fecha; pintarCalendario(); },
+  verDia: ({ fecha }) => {
+    diaVisto = fecha;
+    pintarCalendario();
+    // El día elegido aparece desde un poco más chico: confirma el toque sin hacer esperar.
+    const b = $(`.dia[data-fecha="${fecha}"] b`);
+    if (b && !reducirMovimiento.matches) b.animate({ transform: ['scale(0.85)', 'none'], opacity: [0.5, 1] }, { duration: 220, easing: EASE_OUT });
+  },
 
   exportar: async () => {
     const nombre = `quien-me-debe-${L.hoy()}.json`;
@@ -647,8 +811,25 @@ for (const p of document.querySelectorAll('.pantalla')) {
 }
 
 addEventListener('resize', () => {
-  sPestana.fijar(botonPestana(pestanaActual).offsetLeft - 4);
-  sPersona.fijar(personaActual ? 0 : innerWidth);
+  sPestana.fijar(botonPestana(pestanaActual).offsetLeft - 5);
+  sPersona.fijar(personaActual ? 0 : ancho());
+});
+
+// iOS 26 en app instalada: al cerrar el teclado a veces la ventana se queda encogida y deja una franja.
+// Si pasa, forzamos que la app se vuelva a medir, conservando dónde estaba cada lista.
+let altoMaximo = innerHeight;
+addEventListener('resize', () => (altoMaximo = Math.max(altoMaximo, innerHeight)));
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (document.activeElement?.matches?.('input') || innerHeight >= altoMaximo - 4) return;
+    const raiz = $('#raiz');
+    const scrolls = [...document.querySelectorAll('.scroll, .hoja-cuerpo')].map((el) => [el, el.scrollTop]);
+    raiz.style.display = 'none';
+    void raiz.offsetHeight;
+    raiz.style.display = '';
+    for (const [el, top] of scrolls) el.scrollTop = top;
+    scrollTo(0, 0);
+  }, 150);
 });
 
 document.addEventListener('touchstart', () => {}, { passive: true }); // activa :active en Safari de iOS
