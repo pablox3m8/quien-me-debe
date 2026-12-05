@@ -1,7 +1,7 @@
 // Guarda todos los archivos de la app para que abra sin internet.
 // Al publicar cambios, sube la versión: el teléfono baja la nueva y la usa la siguiente vez que abras la app.
 // Este archivo solo maneja caché de archivos; nunca toca IndexedDB, así que actualizar no borra tus datos.
-const VERSION = 'qmd-v3';
+const VERSION = 'qmd-v4';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/logica.js', 'js/db.js', 'js/movimiento.js',

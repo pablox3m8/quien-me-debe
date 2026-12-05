@@ -85,6 +85,16 @@ prueba('abonos: límites y saldar', () => {
   igual(L.resumenPersona(d, d.personas[0]).saldados.length, 2);
 });
 
+prueba('abono general: se reparte del más antiguo al más nuevo', () => {
+  const d = ejemplo();
+  const { pendientes, total } = L.resumenPersona(d, d.personas[0]); // blusa resta 300, gorra 99.99
+  igual(total, 39999);
+  igual(L.repartirAbono(pendientes, 10000), [{ productoId: 'blusa', monto: 10000 }]);
+  igual(L.repartirAbono(pendientes, 35000), [{ productoId: 'blusa', monto: 30000 }, { productoId: 'gorra', monto: 5000 }]);
+  for (const x of L.repartirAbono(pendientes, total)) d.abonos.push({ id: 'g' + x.productoId, ...x, fecha: '2026-12-05' });
+  igual(L.resumenPersona(d, d.personas[0]).total, 0, 'abonar todo salda todo');
+});
+
 prueba('edición: precio y abono', () => {
   igual(L.errorPrecio(19999, 20000) !== null, true, 'precio menor a lo abonado');
   igual(L.errorPrecio(20000, 20000), null);
@@ -129,6 +139,8 @@ prueba('IndexedDB: guardar, borrar y reemplazar', async () => {
   igual(orden(leido), orden(d));
   await db.borrar({ productos: ['blusa'], abonos: ['a1'] });
   igual((await db.leerTodo()).productos.length, 2);
+  await db.guardar('abonos', { id: 'v1', productoId: 'gorra', monto: 1, fecha: '2026-12-05' }, { id: 'v2', productoId: 'gorra', monto: 2, fecha: '2026-12-05' });
+  igual((await db.leerTodo()).abonos.length, 3, 'guardar varios a la vez');
   await db.reemplazar({ personas: [], productos: [], abonos: [] });
   igual(await db.leerTodo(), { personas: [], productos: [], abonos: [] });
 });

@@ -30,7 +30,11 @@ export async function leerTodo() {
   return datos;
 }
 
-export const guardar = (tienda, obj) => tx('readwrite', (t) => t.objectStore(tienda).put(obj));
+// Varios objetos se guardan en una sola transacción: o todos o ninguno.
+export const guardar = (tienda, ...objs) =>
+  tx('readwrite', (t) => {
+    for (const o of objs) t.objectStore(tienda).put(o);
+  });
 
 // Borra varias cosas a la vez, en una sola transacción: { personas: [ids], productos: [ids], abonos: [ids] }
 export const borrar = (ids) =>

@@ -154,7 +154,12 @@ function pintarPersona() {
       <strong class="hero-monto">${montoHTML(r.total)}</strong>
       ${r.desde ? `<div class="hero-pie"><span class="pastilla">Desde el ${L.fechaCorta(r.desde)}</span></div>` : ''}
     </div>
-    <button class="boton-grande" data-accion="nuevoProducto">${ICONO.mas}Anotar producto</button>
+    ${r.total
+      ? `<div class="botones persona-botones">
+          <button class="boton-grande" data-accion="nuevoProducto">${ICONO.mas}Producto</button>
+          <button class="boton-grande tenue" data-accion="abonoGeneral">Abonar</button>
+        </div>`
+      : `<button class="boton-grande" data-accion="nuevoProducto">${ICONO.mas}Anotar producto</button>`}
     ${r.pendientes.length + r.saldados.length ? '' : vacio(ICONO.bolsa, 'Sin productos', 'Anota lo primero que se llevó fiado.')}
     ${seccion('Pendientes', r.pendientes.map(tarjetaProducto))}
     ${seccion('Saldados', r.saldados.map(tarjetaProducto), 'sin-deuda')}`;
@@ -693,6 +698,25 @@ const acciones = {
       guardar: async ({ monto, fecha }) => {
         if (monto === resta) celebrar = id;
         await db.guardar('abonos', { id: nuevoId(), productoId: id, monto, fecha, creado: Date.now() });
+        await recargar();
+      },
+    });
+  },
+
+  // Abono a la persona: se reparte entre sus productos pendientes, del más antiguo al más nuevo.
+  abonoGeneral: () => {
+    const { pendientes, total } = L.resumenPersona(datos, datos.personas.find((x) => x.id === personaActual));
+    const atajos = [{ texto: 'La mitad', valor: L.montoATexto(Math.floor(total / 2)) }, { texto: 'Todo', valor: L.montoATexto(total) }];
+    hojaFormulario({
+      titulo: 'Abono general', boton: 'Anotar', enfocar: true,
+      campos: [
+        { n: 'monto', etiqueta: 'Monto', tipo: 'dinero', grande: true, valor: '', placeholder: '0', nota: `Debe ${L.dinero(total)} · se abona primero a lo más antiguo`, atajos: total > 1 ? atajos : atajos.slice(1), validar: (v) => L.errorAbono(v, total) },
+        { n: 'fecha', etiqueta: 'Fecha', tipo: 'fecha', valor: L.hoy(), validar: (v) => (v ? null : 'Elige una fecha.') },
+      ],
+      guardar: async ({ monto, fecha }) => {
+        const creado = Date.now();
+        const abonos = L.repartirAbono(pendientes, monto).map((x) => ({ id: nuevoId(), ...x, fecha, creado }));
+        await db.guardar('abonos', ...abonos);
         await recargar();
       },
     });

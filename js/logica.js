@@ -53,7 +53,19 @@ export function resumenPersona(datos, persona) {
   return { persona, pendientes, saldados, total: suma(pendientes, (p) => p.resta), desde: pendientes[0]?.fecha ?? null };
 }
 
-export const totalGeneral = (datos) => suma(datos.productos, (p) => estadoProducto(datos, p).resta);
+// Abono general a una persona: se reparte entre sus pendientes, del más antiguo al más nuevo.
+export function repartirAbono(pendientes, monto) {
+  const partes = [];
+  for (const p of pendientes) {
+    if (monto <= 0) break;
+    const parte = Math.min(monto, p.resta);
+    partes.push({ productoId: p.id, monto: parte });
+    monto -= parte;
+  }
+  return partes;
+}
+
+export const totalGeneral =(datos) => suma(datos.productos, (p) => estadoProducto(datos, p).resta);
 
 // Validaciones: devuelven el mensaje de error o null.
 export function errorAbono(monto, resta) {
