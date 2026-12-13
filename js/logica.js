@@ -65,7 +65,33 @@ export function repartirAbono(pendientes, monto) {
   return partes;
 }
 
-export const totalGeneral =(datos) => suma(datos.productos, (p) => estadoProducto(datos, p).resta);
+// Saludo según la hora local.
+export const saludo = (h) => (h >= 5 && h < 12 ? 'Buenos días' : h >= 12 && h < 19 ? 'Buenas tardes' : 'Buenas noches');
+
+// Teléfono para wa.me: solo dígitos; 10 dígitos se toman como celular de México (+52).
+export function telefonoWhatsApp(tel = '') {
+  const d = tel.replace(/\D/g, '');
+  if (d.length < 10) return '';
+  return d.length === 10 ? `52${d}` : d;
+}
+
+export function mensajeSaldo(resumen, miNombre = '') {
+  const lineas = resumen.pendientes.map((p) => `• ${p.descripcion} (${fechaCorta(p.fecha)}): ${dinero(p.resta)}`);
+  return [
+    `Hola ${resumen.persona.nombre.trim()}${miNombre ? `, soy ${miNombre}` : ''}. Te comparto tu saldo pendiente:`,
+    '',
+    ...lineas,
+    '',
+    `Total: ${dinero(resumen.total)}`,
+    '¡Gracias!',
+  ].join('\n');
+}
+
+// Sin teléfono, WhatsApp deja elegir el contacto.
+export const enlaceWhatsApp = (resumen, miNombre) =>
+  `https://wa.me/${telefonoWhatsApp(resumen.persona.telefono)}?text=${encodeURIComponent(mensajeSaldo(resumen, miNombre))}`;
+
+export const totalGeneral = (datos) => suma(datos.productos, (p) => estadoProducto(datos, p).resta);
 
 // Validaciones: devuelven el mensaje de error o null.
 export function errorAbono(monto, resta) {
@@ -124,7 +150,7 @@ export function leerRespaldo(obj) {
   const esMonto = (x) => Number.isSafeInteger(x) && x > 0;
   const unicos = (xs) => new Set(xs.map((x) => x.id)).size === xs.length;
 
-  if (!personas.every((p) => esId(p.id) && typeof p.nombre === 'string' && p.nombre.trim()) || !unicos(personas))
+  if (!personas.every((p) => esId(p.id) && typeof p.nombre === 'string' && p.nombre.trim() && (p.telefono === undefined || typeof p.telefono === 'string')) || !unicos(personas))
     falla('Hay una persona con datos inválidos.');
   const personaIds = new Set(personas.map((p) => p.id));
   if (!productos.every((p) => esId(p.id) && personaIds.has(p.personaId) && typeof p.descripcion === 'string' && esMonto(p.precio) && esFecha(p.fecha)) || !unicos(productos))

@@ -16,6 +16,8 @@ const ICONO = {
   exportar: '<svg viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"/><path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12"/></svg>',
   importar: '<svg viewBox="0 0 24 24"><path d="M12 3.5V15M7.5 10.5 12 15l4.5-4.5"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>',
   datos: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/></svg>',
+  whatsapp: '<svg viewBox="0 0 24 24"><path d="M4.5 19.5 5.6 16A8 8 0 1 1 8.4 18.6z"/><path d="M9.2 8.6c.3-.6.9-.6 1.1-.1l.6 1.4c.1.3 0 .5-.2.7l-.4.4c.5 1.1 1.4 2 2.5 2.5l.4-.4c.2-.2.4-.3.7-.2l1.4.6c.5.2.5.8-.1 1.1-1 .6-2.3.5-3.6-.3a8 8 0 0 1-2.6-2.6c-.8-1.3-.9-2.6-.3-3.6z"/></svg>',
+  usuario: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.6 3.9-5.5 7.5-5.5s6.6 1.9 7.5 5.5"/></svg>',
   escudo: '<svg viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 3 7.7 7 9.5 4-1.8 7-5.2 7-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg>',
 };
 
@@ -81,7 +83,7 @@ function pintarDeudas() {
   const q = L.normalizar(texto);
   const todos = datos.personas.map((p) => L.resumenPersona(datos, p));
   const res = todos
-    .filter((r) => L.normalizar(r.persona.nombre).includes(q))
+    .filter((r) => L.normalizar(r.persona.nombre).includes(q) || (/\d{3}/.test(q) && (r.persona.telefono ?? '').replace(/\D/g, '').includes(q.replace(/\D/g, ''))))
     .sort((a, b) => a.persona.nombre.localeCompare(b.persona.nombre, 'es'));
   const deudores = todos.filter((r) => r.total > 0);
   const total = L.totalGeneral(datos);
@@ -162,7 +164,9 @@ function pintarPersona() {
       : `<button class="boton-grande" data-accion="nuevoProducto">${ICONO.mas}Anotar producto</button>`}
     ${r.pendientes.length + r.saldados.length ? '' : vacio(ICONO.bolsa, 'Sin productos', 'Anota lo primero que se llevó fiado.')}
     ${seccion('Pendientes', r.pendientes.map(tarjetaProducto))}
-    ${seccion('Saldados', r.saldados.map(tarjetaProducto), 'sin-deuda')}`;
+    ${seccion('Saldados', r.saldados.map(tarjetaProducto), 'sin-deuda')}
+    ${r.total ? `<a class="boton-grande whatsapp" href="${esc(L.enlaceWhatsApp(r, miNombre()))}" target="_blank" rel="noopener">${ICONO.whatsapp}Enviar saldo por WhatsApp</a>
+      <p class="nota" style="text-align:center">${p.telefono ? `Se abre el chat con ${esc(p.telefono)}.` : 'Sin teléfono: WhatsApp te deja elegir el contacto. Agrégalo en Editar.'}</p>` : ''}`;
 }
 
 const tarjetaProducto = (p) => `
@@ -252,6 +256,76 @@ function irAPestana(nombre) {
   sPestana.ir(botonPestana(nombre).offsetLeft - 5, { respuesta: 0.38, amortiguacion: 0.78 });
 }
 
+// Arrastrar sobre la barra mueve la gota con el dedo; al soltar se queda en la pestaña más cercana.
+let finArrastrePestana = 0;
+{
+  const nav = $('.pestanas');
+  const nombres = ['deudas', 'calendario', 'ajustes'];
+  const posicion = (n) => botonPestana(n).offsetLeft - 5;
+  let base = 0;
+  arrastrar(nav, {
+    eje: 'x',
+    puedeEmpezar: () => !hojas.length,
+    agarrar: () => (base = sPestana.valor),
+    mover: (d) => {
+      const max = posicion('ajustes');
+      const x = base + d;
+      sPestana.fijar(x < 0 ? liga(x, 94) : x > max ? max + liga(x - max, 94) : x);
+      indicador.classList.add('levantado');
+      const cerca = nombres.reduce((a, n) => (Math.abs(posicion(n) - x) < Math.abs(posicion(a) - x) ? n : a));
+      for (const n of nombres) botonPestana(n).classList.toggle('bajo-gota', n === cerca);
+    },
+    soltar: (v, fue) => {
+      if (!fue) return;
+      finArrastrePestana = performance.now();
+      indicador.classList.remove('levantado');
+      for (const n of nombres) botonPestana(n).classList.remove('bajo-gota');
+      const x = sPestana.valor + proyectar(v, 0.99);
+      const n = nombres.reduce((a, b) => (Math.abs(posicion(b) - x) < Math.abs(posicion(a) - x) ? b : a));
+      if (n !== pestanaActual) irAPestana(n);
+      sPestana.ir(posicion(n), { velocidad: v, respuesta: 0.38, amortiguacion: 0.78 });
+    },
+  });
+}
+
+/* ───────── Saludo ───────── */
+
+const miNombre = () => localStorage.getItem('qmd-nombre') ?? '';
+
+// Al abrir la app el saludo se escribe letra por letra, con un cursor que parpadea y se va al terminar.
+function escribirSaludo() {
+  const el = $('#saludo');
+  const texto = `${L.saludo(new Date().getHours())}${miNombre() ? `, ${miNombre()}` : ''}`;
+  el.setAttribute('aria-label', texto);
+  if (reducirMovimiento.matches) return void (el.textContent = texto);
+  clearInterval(escribirSaludo.t);
+  const letras = [...texto];
+  let i = 0;
+  el.innerHTML = '<span class="cursor"></span>';
+  escribirSaludo.t = setInterval(() => {
+    i++;
+    el.innerHTML = `${esc(letras.slice(0, i).join(''))}<span class="cursor"></span>`;
+    if (i >= letras.length) {
+      clearInterval(escribirSaludo.t);
+      setTimeout(() => $('.cursor', el)?.classList.add('fuera'), 900);
+    }
+  }, 55);
+}
+
+function pedirNombre({ bienvenida = false } = {}) {
+  hojaFormulario({
+    titulo: bienvenida ? 'Empecemos' : 'Tu nombre', boton: 'Listo', enfocar: true,
+    intro: bienvenida ? `<div class="bienvenida"><img src="iconos/icono-180.png" alt=""><h3>¡Hola!</h3><p>¿Cómo quieres que te llame?</p></div>` : '',
+    nota: 'Lo uso para saludarte al abrir la app y para firmar los mensajes de WhatsApp.',
+    campos: [{ n: 'nombre', etiqueta: 'Nombre', tipo: 'texto', valor: miNombre(), placeholder: 'Tu nombre', validar: (v) => (v ? null : 'Escribe tu nombre.') }],
+    guardar: async ({ nombre }) => {
+      localStorage.setItem('qmd-nombre', nombre);
+      escribirSaludo();
+      pintar();
+    },
+  });
+}
+
 /* ───────── Calendario ───────── */
 
 function pintarCalendario() {
@@ -309,6 +383,10 @@ function pintarAjustes() {
   const n = (k, uno, varios) => `${datos[k].length} ${datos[k].length === 1 ? uno : varios}`;
   const icono = (svg, fondo) => `<span class="ajuste-icono" style="background:${fondo}">${svg}</span>`;
   $('#contenido-ajustes').innerHTML = `
+    <h3 class="seccion">Tú</h3>
+    <div class="grupo">
+      <button class="ajuste" data-accion="cambiarNombre">${icono(ICONO.usuario, 'linear-gradient(135deg,#f472b6,#db2777)')}<span class="t-titulo">Tu nombre</span><span class="t-sub">${esc(miNombre() || 'Sin nombre')}</span>${ICONO.chevron}</button>
+    </div>
     <h3 class="seccion">Respaldo</h3>
     <div class="grupo">
       <button class="ajuste" data-accion="exportar">${icono(ICONO.exportar, 'linear-gradient(135deg,#60a5fa,#2563eb)')}<span class="t-titulo">Exportar respaldo</span>${ICONO.chevron}</button>
@@ -411,12 +489,13 @@ function confirmar({ titulo, mensaje, boton, peligro = true }) {
 }
 const avisar = (titulo, mensaje) => confirmar({ titulo, mensaje });
 
-// campos: [{ n, etiqueta, tipo: 'texto'|'dinero'|'fecha', valor, placeholder, validar, grande, nota, atajos }]
-function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar = false, guardar, borrar }) {
+// campos: [{ n, etiqueta, tipo: 'texto'|'tel'|'dinero'|'fecha', valor, placeholder, validar, grande, nota, atajos }]
+function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', intro = '', enfocar = false, guardar, borrar }) {
   const entrada = (c) => {
     const comun = `name="${c.n}" aria-label="${c.etiqueta}" placeholder="${esc(c.placeholder ?? '')}"`;
     if (c.tipo === 'fecha') return `<input type="date" ${comun} value="${c.valor}" required>`;
     if (c.tipo === 'dinero') return `<input type="text" inputmode="decimal" enterkeyhint="done" ${comun} value="${c.valor}" autocomplete="off">`;
+    if (c.tipo === 'tel') return `<input type="tel" inputmode="tel" enterkeyhint="done" ${comun} value="${esc(c.valor)}" autocomplete="off">`;
     return `<input type="text" autocapitalize="sentences" enterkeyhint="done" ${comun} value="${esc(c.valor)}" autocomplete="off">`;
   };
   // Un monto "grande" va arriba y centrado, como en Apple Cash; los demás campos van en filas.
@@ -430,6 +509,7 @@ function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar 
         <button type="submit" class="fuerte">${boton}</button>
       </header>
       <div class="hoja-cuerpo">
+        ${intro}
         ${grande ? `<div class="monto-grande">
           <label><span>$</span>${entrada(grande)}</label>
           ${grande.nota ? `<p>${grande.nota}</p>` : ''}
@@ -448,7 +528,7 @@ function hojaFormulario({ titulo, boton = 'Guardar', campos, nota = '', enfocar 
   const leer = () =>
     Object.fromEntries(campos.map((c) => {
       const v = form.elements[c.n].value;
-      return [c.n, c.tipo === 'dinero' ? L.leerMonto(v) : c.tipo === 'texto' ? v.trim() : v];
+      return [c.n, c.tipo === 'dinero' ? L.leerMonto(v) : c.tipo === 'texto' || c.tipo === 'tel' ? v.trim() : v];
     }));
   const revisar = (mostrar) => {
     const v = leer();
@@ -597,7 +677,14 @@ const nuevoId = () => crypto.randomUUID();
 const productoDe = (id) => datos.productos.find((p) => p.id === id);
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
+const campoPersona = (p = { nombre: '', telefono: '' }) => [
+  { n: 'nombre', etiqueta: 'Nombre', tipo: 'texto', valor: p.nombre, placeholder: 'Nombre', validar: (v) => (v ? null : 'Escribe un nombre.') },
+  { n: 'telefono', etiqueta: 'Teléfono', tipo: 'tel', valor: p.telefono ?? '', placeholder: 'Opcional',
+    validar: (v) => (!v || L.telefonoWhatsApp(v) ? null : 'El teléfono necesita al menos 10 dígitos.') },
+];
+
 const acciones = {
+  cambiarNombre: () => pedirNombre(),
   abrirPersona: ({ id }) => abrirPersona(id),
   atras: () => cerrarPersona(),
   abrirProducto: ({ id }) => hojaProducto(id),
@@ -605,10 +692,10 @@ const acciones = {
   nuevaPersona: () =>
     hojaFormulario({
       titulo: 'Nueva persona', boton: 'Agregar', enfocar: true,
-      campos: [{ n: 'nombre', etiqueta: 'Nombre', tipo: 'texto', valor: '', placeholder: 'Nombre', validar: (v) => (v ? null : 'Escribe un nombre.') }],
-      guardar: async ({ nombre }) => {
+      campos: campoPersona(),
+      guardar: async ({ nombre, telefono }) => {
         const id = nuevoId();
-        await db.guardar('personas', { id, nombre, creado: Date.now() });
+        await db.guardar('personas', { id, nombre, telefono, creado: Date.now() });
         await recargar();
         abrirPersona(id);
       },
@@ -619,8 +706,8 @@ const acciones = {
     if (!p) return;
     hojaFormulario({
       titulo: 'Editar persona',
-      campos: [{ n: 'nombre', etiqueta: 'Nombre', tipo: 'texto', valor: p.nombre, validar: (v) => (v ? null : 'Escribe un nombre.') }],
-      guardar: async ({ nombre }) => { await db.guardar('personas', { ...p, nombre }); await recargar(); },
+      campos: campoPersona(p),
+      guardar: async ({ nombre, telefono }) => { await db.guardar('personas', { ...p, nombre, telefono }); await recargar(); },
       borrar: {
         texto: 'Borrar persona',
         hacer: async () => {
@@ -816,7 +903,7 @@ document.addEventListener('click', (e) => {
   const t = e.target;
   if (t.closest('[data-cerrar]')) return hojas.find((h) => h.el.contains(t))?.cerrar();
   const p = t.closest('[data-pestana]');
-  if (p) return irAPestana(p.dataset.pestana);
+  if (p) return performance.now() - finArrastrePestana < 400 ? undefined : irAPestana(p.dataset.pestana);
   const a = t.closest('[data-accion]');
   if (a) acciones[a.dataset.accion](a.dataset);
 });
@@ -863,5 +950,7 @@ document.addEventListener('touchstart', () => {}, { passive: true }); // activa 
 pPersona.style.transform = `translateX(${innerWidth}px)`;
 await db.abrir();
 await recargar();
+escribirSaludo();
+if (!localStorage.getItem('qmd-nombre')) setTimeout(() => pedirNombre({ bienvenida: true }), 500);
 navigator.storage?.persist?.().then((p) => { persistente = p; pintarAjustes(); }).catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

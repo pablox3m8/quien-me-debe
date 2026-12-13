@@ -95,6 +95,23 @@ prueba('abono general: se reparte del más antiguo al más nuevo', () => {
   igual(L.resumenPersona(d, d.personas[0]).total, 0, 'abonar todo salda todo');
 });
 
+prueba('saludo, teléfono y mensaje de WhatsApp', () => {
+  igual([4, 5, 11, 12, 18, 19, 23].map(L.saludo), ['Buenas noches', 'Buenos días', 'Buenos días', 'Buenas tardes', 'Buenas tardes', 'Buenas noches', 'Buenas noches']);
+  igual(L.telefonoWhatsApp('55 1234 5678'), '525512345678', '10 dígitos: México');
+  igual(L.telefonoWhatsApp('+1 (415) 555-0100'), '14155550100', 'con lada de otro país');
+  igual(L.telefonoWhatsApp('12345'), '', 'muy corto');
+  igual(L.telefonoWhatsApp(undefined), '', 'sin teléfono');
+  const d = ejemplo();
+  const r = L.resumenPersona(d, d.personas[0]);
+  const m = L.mensajeSaldo(r, 'Pablo');
+  igual(m.startsWith('Hola Ana, soy Pablo.'), true, m);
+  igual(m.includes('Blusa') && m.includes('Gorra') && !m.includes('Aretes'), true, 'solo pendientes');
+  igual(m.includes(`Total: ${L.dinero(39999)}`), true);
+  igual(L.enlaceWhatsApp(r, '').startsWith('https://wa.me/?text=Hola%20Ana.'), true, 'sin teléfono deja elegir contacto');
+  d.personas[0].telefono = '5512345678';
+  igual(L.enlaceWhatsApp(L.resumenPersona(d, d.personas[0]), '').startsWith('https://wa.me/525512345678?text='), true);
+});
+
 prueba('edición: precio y abono', () => {
   igual(L.errorPrecio(19999, 20000) !== null, true, 'precio menor a lo abonado');
   igual(L.errorPrecio(20000, 20000), null);

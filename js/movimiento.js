@@ -46,7 +46,7 @@ export const liga = (exceso, dimension, constante = 0.55) =>
   (exceso * dimension * constante) / (dimension + constante * Math.abs(exceso));
 
 // Arrastre en un eje: un solo dedo, 10 px de umbral, captura del puntero y velocidad al soltar.
-// agarrar() se llama al tocar (para detener una animación a medio camino); soltar(v) siempre la cierra.
+// agarrar() se llama al tocar (para detener una animación a medio camino); soltar(v, huboArrastre) siempre la cierra.
 export function arrastrar(el, { eje, puedeEmpezar, agarrar, mover, soltar }) {
   let id = null, x0 = 0, y0 = 0, activo = false, historial = [];
   el.addEventListener('pointerdown', (e) => {
@@ -77,8 +77,9 @@ export function arrastrar(el, { eje, puedeEmpezar, agarrar, mover, soltar }) {
       // Si el dedo se quedó quieto antes de soltar, no hay lanzamiento.
       if (b.t > a.t && e.timeStamp - b.t < 80) v =((b.d - a.d) / (b.t - a.t)) * 1000;
     }
+    const fue = activo;
     activo = false;
-    soltar(v);
+    soltar(v, fue);
   };
   el.addEventListener('pointerup', terminar);
   el.addEventListener('pointercancel', terminar);
